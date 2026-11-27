@@ -1,147 +1,201 @@
-# **Deep Insights Copilot**
+# Deep Insights Copilot
 
-![แบนเนอร์: กล่องข้อความที่มีเส้นทางแยกที่จุดสีแดงไปยังกองฐานข้อมูลและกองเอกสาร](docs/banner.png)
+![Banner: a message box with a path that splits at a red dot toward a stack of databases and a stack of documents](docs/banner.png)
 
-AI Copilot
-ระบบช่วยตอบคำถามจากข้อมูล (SQL + Docs) ด้วยภาษาธรรมชาติ
-พร้อมระบบ Guardrail ปลอดภัย และรองรับการเรียกใช้งานผ่าน MCP Tools
+Deep Insights Copilot is a Streamlit app that answers natural-language questions from a PostgreSQL database and a folder of Markdown documents.
 
-ระบบนี้สามารถ:
+Portfolio: https://suphanut.pages.dev
 
-- ตอบคำถามเชิงข้อมูลจาก Knowledge Base (markdown docs)
-- รันคำสั่ง SQL หรือ KPI Aggregation ได้อย่างปลอดภัย
-- วิเคราะห์คำถามและเลือกว่าใช้ Tool ไหนอัตโนมัติผ่าน `router.py`
+## What it does
 
-## Key Features
+- **Ask Copilot tab.** You type a question. The router picks one of three tools and the app shows the result.
+- **Tool routing.** `router.py` checks the question for keywords first:
+  - Patch, release, version, and documentation words go to `kb.search`.
+  - Words such as "root cause", "trend", "top", "count", and "kpi" go to `kpi.top_root_causes`.
+  - SQL words such as "select", "from", "query", and "group by" go to `sql.query`.
+  - If no keyword matches, the app asks the local Llama 3 8B model to pick a tool. If that fails, it uses `kb.search`.
+- **`sql.query`.** If the question starts with `SELECT`, the app runs it as is. If not, Llama 3 converts the question into one SELECT statement on the `customers`, `tickets`, or `products` table. A check rejects SQL that does not start with SELECT, uses JOIN or UNION, contains a semicolon or a comment, or reads an unknown table. When the check fails, the app answers with `kb.search` instead.
+- **`kpi.top_root_causes`.** Counts open tickets by category and shows the top 5.
+- **`kb.search`.** Retrieval-augmented generation (RAG) over the Markdown files in `knowledge_base/`. It retrieves 4 chunks from a Chroma vector database, asks Llama 3 for an answer, and lists the source files.
+- **Explain Mode.** A toggle, on by default, shows one line on why the app chose the tool. It uses keyword rules, or asks Llama 3 when no rule matches.
+- **SQL Playground tab.** Runs the SQL you type, after the guardrail check.
+- **Knowledge Upload tab.** Saves uploaded `.md` files to `knowledge_base/`. A **Rebuild Vector DB** button rebuilds the index.
+- **Automatic index rebuild.** On start, the app rebuilds `chroma_db/` if any Markdown file in `knowledge_base/` is newer than the index folder.
+- **Sidebar.** Lists the three tools and has a **Clear KB Cache** button.
 
-**Natural Language Q&A** ถามคำถามเป็นภาษาอังกฤษ เช่น “What are the known issues in version 1.2?”  
-**KPI & Trend Analytics** แสดง top root causes ของ ticket ล่าสุด  
-**MCP Tool Routing** แยกอัตโนมัติระหว่าง `sql.query`, `kb.search`, `kpi.top_root_causes`  
-**Knowledge Search (RAG)** ดึงข้อมูลจากไฟล์ markdown ใน `knowledge_base`  
-**Safe SQL Guardrail** บล็อก DROP / UPDATE / DELETE / TRUNCATE  
-**LLM Model** ใช้ `Ollama (Llama3:8b)` ประมวลผลภาษาธรรมชาติ  
-**Vector Database** ใช้ `Chroma` + `HuggingFaceEmbeddings` (MiniLM-L6-v2)  
-**Streamlit UI (Pro)** มี 3 แท็บ: Ask Copilot / SQL Playground / KB Upload  
-**Docker-ready** ตั้งค่าผ่าน `.env` ได้ รองรับ containerization
+### SQL guardrail
 
-## MCP Tools
+`guardrail.py` blocks any query that contains one of these words: `drop`, `delete`, `alter`, `insert`, `update`, `truncate`. SQL from the `sql.query` tool and from the SQL Playground goes through `safe_execute()`, which runs this check first:
 
-**sql.query run SQL** (read-only)  
-**kb.search QA** ผ่าน VectorDB  
-**kpi.top_root_causes** วิเคราะห์ KPI
-
-PostgreSQL + Chroma (Structured + Docs DB)
-
-## โครงสร้างไฟล์
-
-**deep_insights_copilot**  
-**app.py** Main Streamlit App  
-**router.py** Route query ไปยัง MCP tools  
-**guardrail.py** ป้องกัน SQL ที่ไม่ปลอดภัย  
-**build_vector_db.py** สร้าง Chroma จาก knowledge base  
-**knowledge_base** Markdown files เช่น known_issues.md, policies.md  
-**chroma_db** VectorDB ที่สร้างจาก build_vector_db.py  
-**init.sql** สร้างตารางจำลอง (customers, tickets, products)  
-**requirements.txt** Python dependencies  
-**README.md**
-
-## MCP Tools
-
-**Tool** หน้าที่ ตัวอย่างคำถาม  
-**sql.query** รันคำสั่ง SQL แบบอ่านอย่างเดียว “Show open tickets by product”  
-**kpi.top_root_causes** รวม top issue ตาม category “Top 5 root causes of product issues last month”  
-**kb.search** ดึงข้อมูลจาก Knowledge Base “What are the known issues in version 1.2?”
-
-## AI Guardrails
-
-**SQL Safety** บล็อก DROP, DELETE, UPDATE, ALTER, TRUNCATE  
-**Read-only DB** ใช้ psycopg2 แบบไม่แก้ไขข้อมูล  
-**PII Masking (optional)** สามารถเพิ่มการ mask email / phone  
-**Execution Wrapper** ทุกคำสั่งผ่าน safe_execute() เพื่อ log และ validate
-
-## ตัวอย่าง guardrail.py
-
-```
+```python
 forbidden = ["drop", "delete", "alter", "insert", "update", "truncate"]
-pattern = "|".join(fr"\b{w}\b" for w in forbidden)
-if re.search(pattern, query.lower()):
-    return "Unsafe SQL detected. Execution blocked."
+pattern = r"|".join(fr"\b{word}\b" for word in forbidden)
+return not bool(re.search(pattern, query.lower()))
 ```
 
-## วิธีใช้งาน
+A blocked query returns `Unsafe SQL detected. Execution blocked.`
 
-ติดตั้ง Ollama และโมเดล
+### Tools
 
-```
-ollama pull llama3:8b
-```
+| Tool | What it does | Example question |
+| --- | --- | --- |
+| `sql.query` | Runs one SELECT statement | "Show open tickets by product" |
+| `kpi.top_root_causes` | Counts open tickets by category, top 5 | "Top 5 root causes of product issues" |
+| `kb.search` | Answers from the Markdown knowledge base | "What are the known issues in version 1.2?" |
 
-รันระบบ
+The sidebar calls these "MCP tools". They are plain Python functions in `app.py`. The project does not use the Model Context Protocol.
 
-```
+### Sample data
+
+`init.sql` creates the `dbank_demo` database with three tables and sample rows for a fictional "Virtual Bank App":
+
+- `customers(id, name, segment, joined_at)`: 3 rows
+- `products(id, name, category, release_date)`: 2 rows
+- `tickets(id, customer_id, product, category, issue, status, created_at)`: 5 rows
+
+`knowledge_base/` holds sample documents for the same app: known issues, release notes for version 1.2, and product policies.
+
+## Why
+
+The goal is a copilot that answers questions from two kinds of data, structured SQL tables and text documents, in natural language. A guardrail keeps destructive SQL out.
+
+## Tech stack
+
+| Part | Tool |
+| --- | --- |
+| UI | Streamlit |
+| LLM | Llama 3 8B (`llama3:8b`) through Ollama |
+| Vector database | Chroma |
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` through LangChain `HuggingFaceEmbeddings` |
+| RAG chain | LangChain `RetrievalQA` |
+| Database | PostgreSQL, through `psycopg2` |
+| Guardrail | Regular expression blocklist |
+
+## How to run
+
+You need Python, PostgreSQL, and [Ollama](https://ollama.com). The Dockerfile uses Python 3.10.
+
+1. Start Ollama and download the model:
+
+   ```bash
+   ollama pull llama3:8b
+   ```
+
+2. Install the Python packages:
+
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. Create the database, tables, and sample rows:
+
+   ```bash
+   psql -U postgres -f init.sql
+   ```
+
+4. Build the vector database. The repository already includes `chroma_db/`, so this step is optional:
+
+   ```bash
+   python build_vector_db.py
+   ```
+
+5. Start the app:
+
+   ```bash
+   streamlit run app.py
+   ```
+
+6. Open http://localhost:8501 in your browser.
+
+### Environment variables
+
+The app reads these variables for the database connection:
+
+| Name | Default in code |
+| --- | --- |
+| `DB_HOST` | `localhost` |
+| `DB_PORT` | `5432` |
+| `DB_USER` | `postgres` |
+| `DB_PASSWORD` | A hard-coded demo password. Set your own. |
+| `DB_NAME` | `dbank_demo` |
+
+### Docker
+
+The repository has a `Dockerfile` and a `docker-compose.yml`. The Compose file defines a `postgres` service (PostgreSQL 15, loads `init.sql`) and an `app` service. Read the Limits section before you use them: the `app` container does not start Streamlit.
+
+```bash
 docker-compose up --build
 ```
 
-ติดตั้งแพ็กเกจ
+## Example
 
-```
-pip install -r requirements.txt
-```
+These examples are made up. LLM answers differ between runs.
 
-สร้างฐานข้อมูล
+**Question:** `What are the known issues in version 1.2?`
 
-```
-psql -U postgres -f init.sql
-```
-
-สร้างฐานความรู้
-
-```
-python build_vector_db.py
-```
-
-รันแอป
-
-```
-streamlit run app.py
-```
-
-จากนั้นเปิดเบราว์เซอร์ที่ http://localhost:8501
-
-## Known Issues - Virtual Bank App v1.2
-
-- Login crash occurs on some Android 14 devices.
-- OTP verification delay (up to 15 seconds).
-- Dashboard display glitch after midnight transactions.
-
-## Recommendations
-
-- Patch 1.2.1 fixes the OTP delay issue.
-- Patch 1.2.2 addresses UI glitches.
-
-## Explain Mode
-
-เปิด “Explain Mode” เพื่อดูว่าทำไมระบบถึงเลือก tool นั้น:  
+```text
+Selected tool: kb.search
 Keyword match → documentation/policy query → route to kb.search.
 
-## Tech Stack
+Version 1.2 has these known issues: OTP verification can fail for some
+corporate customers, some Android 14 users see a crash on login, and the
+dashboard loads slowly for accounts with many sub-accounts.
 
-UI = Streamlit  
-LLM = Ollama (Llama3 8B)  
-Vector DB = Chroma  
-Embedding = all-MiniLM-L6-v2  
-DB = PostgreSQL  
-Routing = MCP tool abstraction  
-Guardrail = Regex-based SQL protection
+Sources: knowledge_base/known_issues_v1_2.md, knowledge_base/known_issues.md
+```
 
-## Deliverables
+**Question:** `Top root causes`
 
-- Streamlit UI พร้อม 3 Tabs (Ask / SQL / KB Upload)
-- 3 MCP Tools: sql.query, kb.search, kpi.top_root_causes
-- Guardrail ปลอดภัย (Read-only + Log)
-- Chroma VectorDB จาก markdown docs
-- Docker-ready, ใช้งานใน local ได้ทันที
+With the sample rows from `init.sql`, the app shows this table:
 
-## output
+| category | issue_count |
+| --- | --- |
+| App Crash | 2 |
+| Performance | 1 |
+| UI Bug | 1 |
 
-[here](output.pdf)
+**SQL Playground input:** `DELETE FROM tickets`
+
+```text
+Unsafe SQL detected. Execution blocked.
+```
+
+## Project structure
+
+```text
+app.py               Streamlit app, tools, NL-to-SQL, Explain Mode
+router.py            Keyword and LLM tool router
+guardrail.py         SQL blocklist and safe_execute()
+build_vector_db.py   Builds chroma_db/ from knowledge_base/*.md
+knowledge_base/      Sample Markdown documents
+chroma_db/           Prebuilt Chroma index (collection "kb_docs")
+init.sql             Creates the database, tables, and sample rows
+seed.sql             PowerShell command that writes an idempotent seed script
+docker-compose.yml   postgres and app services
+Dockerfile           Python 3.10 image with the requirements installed
+requirements.txt     Python packages
+output.pdf           Screenshots of test runs for each tool, the router,
+                     Explain Mode, the guardrail, and knowledge upload
+```
+
+## Limits
+
+- The guardrail is a keyword blocklist. It does not block other statements, such as `CREATE` or `GRANT`. The database connection is not set to read-only.
+- The blocklist also matches these words inside values. For example, a SELECT that searches for the text "update" is blocked.
+- Router keywords match parts of words. For example, "top" also matches "laptop", and "fix" also matches "prefix".
+- Explain Mode uses its own keyword list, which differs from the router's list. The explanation can name a different tool than the one the router picked.
+- The SQL check rejects any statement with a semicolon. If Llama 3 ends the generated SQL with `;`, the app falls back to `kb.search`.
+- `kpi.top_root_causes` counts all open tickets. It has no date filter, so a question about "last month" gets the same result.
+- `init.sql` starts with `CREATE DATABASE dbank_demo`. The Compose file also creates `dbank_demo` through `POSTGRES_DB`, so the Docker init script can stop with a "database already exists" error.
+- The Dockerfile has no start command, so the `app` container does not run Streamlit.
+- The Compose file sets `OLLAMA_BASE_URL`, but the code does not read it. The code calls Ollama at the library's default address.
+- `app.py` and `docker-compose.yml` contain a hard-coded demo database password. Change it before you use real data.
+- `seed.sql` is a PowerShell command, not plain SQL. `psql` cannot run it as stored.
+- `knowledge_base/README.md` describes a different project (a LINE chatbot). The loader indexes all `*.md` files, so this file is in the knowledge base too.
+- `requirements.txt` has no version pins.
+
+## Licence
+
+This repository has no licence file, so default copyright applies.
+
+The database rows and the documents in `knowledge_base/` are sample data for a fictional app.
