@@ -187,6 +187,7 @@ seed.sql             PowerShell command that writes an idempotent seed script
 docker-compose.yml   postgres and app services
 Dockerfile           Python 3.10 image with the requirements installed
 requirements.txt     Python packages
+.gitignore           Files that Git does not track.
 output.pdf           Screenshots of test runs for each tool, the router,
                      Explain Mode, the guardrail, and knowledge upload
 ```
@@ -261,7 +262,7 @@ This is a personal project. Open an issue to report a bug or suggest a change.
 
 ## License & Ownership
 
-This repository has no licence file, so default copyright applies.
+No licence file; all rights reserved by the author.
 
 Maintained by fluke-suphanut.
 
