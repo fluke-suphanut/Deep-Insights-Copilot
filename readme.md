@@ -1,12 +1,16 @@
 # Deep Insights Copilot
 
-![Banner: a message box with a path that splits at a red dot toward a stack of databases and a stack of documents](docs/banner.png)
+> A Streamlit app for analysts and developers that answers natural-language questions from a PostgreSQL database and a folder of Markdown documents.
 
-Deep Insights Copilot is a Streamlit app that answers natural-language questions from a PostgreSQL database and a folder of Markdown documents.
+## Overview
 
-Portfolio: https://suphanut.pages.dev
+Deep Insights Copilot is a Streamlit app that answers natural-language questions from a PostgreSQL database and a folder of Markdown documents. A router sends each question to one of three tools: SQL, a KPI query, or retrieval-augmented generation (RAG) over the documents. A local Llama 3 8B model runs through Ollama.
 
-## What it does
+## Objectives
+
+The goal is a copilot that answers questions from two kinds of data, structured SQL tables and text documents, in natural language. A guardrail keeps destructive SQL out.
+
+## Key Features
 
 - **Ask Copilot tab.** You type a question. The router picks one of three tools and the app shows the result.
 - **Tool routing.** `router.py` checks the question for keywords first:
@@ -23,18 +27,6 @@ Portfolio: https://suphanut.pages.dev
 - **Automatic index rebuild.** On start, the app rebuilds `chroma_db/` if any Markdown file in `knowledge_base/` is newer than the index folder.
 - **Sidebar.** Lists the three tools and has a **Clear KB Cache** button.
 
-### SQL guardrail
-
-`guardrail.py` blocks any query that contains one of these words: `drop`, `delete`, `alter`, `insert`, `update`, `truncate`. SQL from the `sql.query` tool and from the SQL Playground goes through `safe_execute()`, which runs this check first:
-
-```python
-forbidden = ["drop", "delete", "alter", "insert", "update", "truncate"]
-pattern = r"|".join(fr"\b{word}\b" for word in forbidden)
-return not bool(re.search(pattern, query.lower()))
-```
-
-A blocked query returns `Unsafe SQL detected. Execution blocked.`
-
 ### Tools
 
 | Tool | What it does | Example question |
@@ -45,21 +37,36 @@ A blocked query returns `Unsafe SQL detected. Execution blocked.`
 
 The sidebar calls these "MCP tools". They are plain Python functions in `app.py`. The project does not use the Model Context Protocol.
 
-### Sample data
+## Architecture
 
-`init.sql` creates the `dbank_demo` database with three tables and sample rows for a fictional "Virtual Bank App":
+| Part | File | Role |
+| --- | --- | --- |
+| UI and tools | `app.py` | Streamlit tabs, the three tools, NL-to-SQL, Explain Mode |
+| Router | `router.py` | Keyword rules, then Llama 3 as a fallback |
+| Guardrail | `guardrail.py` | SQL blocklist and `safe_execute()` |
+| Index builder | `build_vector_db.py` | Builds `chroma_db/` from `knowledge_base/*.md` |
+| Database | PostgreSQL (`init.sql`) | `customers`, `products`, `tickets` tables |
+| Vector store | `chroma_db/` | Chroma collection `kb_docs` |
+| LLM | Ollama | Runs `llama3:8b` locally |
 
-- `customers(id, name, segment, joined_at)`: 3 rows
-- `products(id, name, category, release_date)`: 2 rows
-- `tickets(id, customer_id, product, category, issue, status, created_at)`: 5 rows
+`build_vector_db.py` splits the documents into chunks of 800 characters with 120 characters of overlap.
 
-`knowledge_base/` holds sample documents for the same app: known issues, release notes for version 1.2, and product policies.
+## System Workflow
 
-## Why
+Each question in the **Ask Copilot** tab follows this flow:
 
-The goal is a copilot that answers questions from two kinds of data, structured SQL tables and text documents, in natural language. A guardrail keeps destructive SQL out.
+```text
+question
+  -> router.py: keyword rules, else Llama 3 picks a tool, else kb.search
+  -> sql.query:           SELECT as is, or Llama 3 writes one SELECT
+                          -> SQL check -> guardrail -> PostgreSQL -> table
+                          (SQL check fails -> kb.search)
+  -> kpi.top_root_causes: fixed SELECT on open tickets -> top 5 table
+  -> kb.search:           Chroma (4 chunks) -> Llama 3 -> answer + source files
+  -> Explain Mode (if on): one line on why the tool was chosen
+```
 
-## Tech stack
+## Tech Stack
 
 | Part | Tool |
 | --- | --- |
@@ -71,7 +78,7 @@ The goal is a copilot that answers questions from two kinds of data, structured 
 | Database | PostgreSQL, through `psycopg2` |
 | Guardrail | Regular expression blocklist |
 
-## How to run
+## Quick Start
 
 You need Python, PostgreSQL, and [Ollama](https://ollama.com). The Dockerfile uses Python 3.10.
 
@@ -107,7 +114,7 @@ You need Python, PostgreSQL, and [Ollama](https://ollama.com). The Dockerfile us
 
 6. Open http://localhost:8501 in your browser.
 
-### Environment variables
+## Configuration
 
 The app reads these variables for the database connection:
 
@@ -119,15 +126,9 @@ The app reads these variables for the database connection:
 | `DB_PASSWORD` | A hard-coded demo password. Set your own. |
 | `DB_NAME` | `dbank_demo` |
 
-### Docker
+The model name (`llama3:8b`), the knowledge base folder (`knowledge_base`), the index folder (`chroma_db`), and the collection name (`kb_docs`) are set in the code, not through variables.
 
-The repository has a `Dockerfile` and a `docker-compose.yml`. The Compose file defines a `postgres` service (PostgreSQL 15, loads `init.sql`) and an `app` service. Read the Limits section before you use them: the `app` container does not start Streamlit.
-
-```bash
-docker-compose up --build
-```
-
-## Example
+## Usage
 
 These examples are made up. LLM answers differ between runs.
 
@@ -160,7 +161,19 @@ With the sample rows from `init.sql`, the app shows this table:
 Unsafe SQL detected. Execution blocked.
 ```
 
-## Project structure
+### Sample data
+
+`init.sql` creates the `dbank_demo` database with three tables and sample rows for a fictional "Virtual Bank App":
+
+- `customers(id, name, segment, joined_at)`: 3 rows
+- `products(id, name, category, release_date)`: 2 rows
+- `tickets(id, customer_id, product, category, issue, status, created_at)`: 5 rows
+
+`knowledge_base/` holds sample documents for the same app: known issues, release notes for version 1.2, and product policies.
+
+## Project Structure
+
+All Python files are in the repository root.
 
 ```text
 app.py               Streamlit app, tools, NL-to-SQL, Explain Mode
@@ -178,7 +191,49 @@ output.pdf           Screenshots of test runs for each tool, the router,
                      Explain Mode, the guardrail, and knowledge upload
 ```
 
-## Limits
+## Testing & Evaluation
+
+This repo has no automated tests and no CI configuration. `output.pdf` holds screenshots of manual test runs for each tool, the router, Explain Mode, the guardrail, and knowledge upload.
+
+## Deployment
+
+There is no production deployment setup. The repository has a `Dockerfile` and a `docker-compose.yml`. The Compose file defines a `postgres` service (PostgreSQL 15, loads `init.sql`) and an `app` service. The `app` service waits until the `postgres` health check passes and maps port 8501. Read [Known Limitations](#known-limitations) before you use them: the `app` container does not start Streamlit.
+
+```bash
+docker-compose up --build
+```
+
+## Monitoring & Observability
+
+The app has no logging setup and no health endpoint. It shows errors and warnings in the Streamlit page. `build_vector_db.py` prints its progress (documents loaded, chunks, build result) to the console. In Docker Compose, the `postgres` service has a `pg_isready` health check.
+
+## Security
+
+- `guardrail.py` blocks any query that contains one of these words: `drop`, `delete`, `alter`, `insert`, `update`, `truncate`. SQL from the `sql.query` tool and from the SQL Playground goes through `safe_execute()`, which runs this check first:
+
+  ```python
+  forbidden = ["drop", "delete", "alter", "insert", "update", "truncate"]
+  pattern = r"|".join(fr"\b{word}\b" for word in forbidden)
+  return not bool(re.search(pattern, query.lower()))
+  ```
+
+  A blocked query returns `Unsafe SQL detected. Execution blocked.`
+- The guardrail is a keyword blocklist. It does not block other statements, such as `CREATE` or `GRANT`. The database connection is not set to read-only.
+- Database credentials come from the `DB_*` environment variables. `app.py` and `docker-compose.yml` contain a hard-coded demo database password. Change it before you use real data.
+- The app has no login. Anyone who can open the page can run SQL in the SQL Playground and upload files to `knowledge_base/`.
+
+## Troubleshooting
+
+| Symptom or message | Fix |
+| --- | --- |
+| `kb.search failed. See details below.` | Check that Ollama is running and that `llama3:8b` is pulled. The code calls Ollama at the library's default address. |
+| `No confident answer from KB. Try rephrasing or rebuild the KB index.` | Rephrase the question, or click **Rebuild Vector DB** or **Clear KB Cache**. |
+| `Generated SQL is not allowed (joins/functions/unknown table). Routing to kb.search instead.` | The generated SQL failed the SQL check. Type a plain `SELECT` on one table, or rephrase. |
+| `No markdown (.md) files found in knowledge_base/. Please add some first.` | Add `.md` files to `knowledge_base/` and run `python build_vector_db.py` again. |
+| Docker init stops with "database already exists" | See [Known Limitations](#known-limitations): `init.sql` and `POSTGRES_DB` both create `dbank_demo`. |
+| The `app` container starts but no page opens | The Dockerfile has no start command. Run `streamlit run app.py` locally. |
+
+## Known Limitations
 
 - The guardrail is a keyword blocklist. It does not block other statements, such as `CREATE` or `GRANT`. The database connection is not set to read-only.
 - The blocklist also matches these words inside values. For example, a SELECT that searches for the text "update" is blocked.
@@ -194,8 +249,20 @@ output.pdf           Screenshots of test runs for each tool, the router,
 - `knowledge_base/README.md` describes a different project (a LINE chatbot). The loader indexes all `*.md` files, so this file is in the knowledge base too.
 - `requirements.txt` has no version pins.
 
-## Licence
+## Contributing
+
+This is a personal project. Open an issue to report a bug or suggest a change.
+
+## Documentation
+
+- Portfolio: https://suphanut.pages.dev
+- `output.pdf`: screenshots of test runs.
+- `knowledge_base/`: the sample documents the app answers from.
+
+## License & Ownership
 
 This repository has no licence file, so default copyright applies.
+
+Maintained by fluke-suphanut.
 
 The database rows and the documents in `knowledge_base/` are sample data for a fictional app.
